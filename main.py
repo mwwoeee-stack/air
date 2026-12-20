@@ -1,404 +1,352 @@
-
 import streamlit as st
 import streamlit.components.v1 as components
-import plotly.graph_objects as go
-import json
 
-from flight import calculate_flight
-
-
+# 페이지 기본 설정
 st.set_page_config(
-    page_title="Flight Earthquake Simulator",
+    page_title="지진 규모별 비행기 내부 시뮬레이터",
     page_icon="✈️",
     layout="wide"
 )
 
-st.title("✈️ Flight Earthquake Simulator")
-st.markdown("비행 중 지진 체감 가능성 탐구")
-
-
-# 시뮬레이션 변수 설정
-with st.sidebar:
-
-    st.header("시뮬레이션 설정")
-
-    magnitude = st.slider(
-        "지진 규모 (Mw)", 3.0, 9.0, 5.0, 0.1
-    )
-
-    depth = st.slider(
-        "진원의 깊이 (km)", 5, 100, 10
-    )
-
-    distance = st.slider(
-        "진앙까지의 수평 거리 (km)", 0, 200, 20
-    )
-
-    altitude = st.slider(
-        "항공기 고도 (m)", 0, 12000, 10000, 100
-    )
-
-    sensitivity = st.slider(
-        "화면 흔들림 확대 배율",
-        1, 1000, 100
-    )
-
-    st.caption(
-        "확대 배율은 화면에만 적용되며 "
-        "물리 계산 결과에는 영향을 주지 않습니다."
-    )
-
-
-# 물리량 계산
-result = calculate_flight(
-    magnitude,
-    depth,
-    distance,
-    altitude
+st.title("✈️ 지진 규모에 따른 비행기 탑승자 시점 시뮬레이션")
+st.markdown(
+    "슬라이더로 **지진 규모(Magnitude)**를 조절하여, 해당 규모의 진동 에너지가 기내에 전달될 때 "
+    "탑승자 시점에서 느껴지는 **흔들림, 조명 깜빡임, 산소마스크 낙하, 짐칸 흔들림**을 체험해 보세요."
 )
 
-peak = result["peak_acceleration"]
+# 사이드바 컨트롤 패널
+st.sidebar.header("🎛️ 시뮬레이션 설정")
+magnitude = st.sidebar.slider(
+    "지진 규모 (Magnitude)",
+    min_value=0.0,
+    max_value=9.0,
+    value=3.0,
+    step=0.1,
+    help="0.0은 평온한 비행 상태, 9.0은 극심한 진동 상태입니다."
+)
 
-col1, col2, col3 = st.columns(3)
+flight_phase = st.sidebar.selectbox(
+    "비행 상태 (배경)",
+    ["순항 중 (주간)", "순항 중 (야간/노을)", "활주로 대기 (지상)"]
+)
 
-col1.metric("지진 규모", f"Mw {magnitude:.1f}")
-col2.metric("항공기 고도", f"{altitude:,} m")
-col3.metric("최대 수직 가속도", f"{peak:.6f} m/s²")
+# 규모에 따른 상태 텍스트 및 파라미터 계산
+if magnitude < 2.0:
+    status = "🟢 평온함 (미세 진동 없음)"
+    desc = "일반적인 순항 상태입니다. 기내 음료수가 잔잔합니다."
+    shake_intensity = magnitude * 0.2
+    alarm_level = 0
+elif magnitude < 4.5:
+    status = "🟡 약한 흔들림 (가벼운 난기류 수준)"
+    desc = "좌석에 앉아있으면 미세한 진동이 느껴지며, 좌석 벨트 착용등이 켜질 수 있습니다."
+    shake_intensity = (magnitude - 1.5) * 1.5
+    alarm_level = 1
+elif magnitude < 6.5:
+    status = "🟠 강한 흔들림 (심한 난기류 수준)"
+    desc = "기내가 크게 덜컹거리고 오버헤드 빈(짐칸)이 떨립니다. 걷기가 어렵습니다."
+    shake_intensity = (magnitude - 3.0) * 4.5
+    alarm_level = 2
+else:
+    status = "🔴 극심한 진동 (비상 상황)"
+    desc = "기내 조명이 깜빡이고 산소마스크가 내려옵니다. 극도의 공포감이 느껴지는 수준입니다."
+    shake_intensity = (magnitude - 4.0) * 9.0
+    alarm_level = 3
 
+st.sidebar.markdown("---")
+st.sidebar.subheader(f"현재 상태: {status}")
+st.sidebar.info(desc)
 
-# 탑승자 시점
-st.subheader("탑승자 시점 시뮬레이션")
+# 참고 정보
+with st.sidebar.expander("💡 과학적 사실 체크"):
+    st.write(
+        "실제로 **공중을 비행 중인 비행기**는 지반과 떨어져 있어 지진파를 직접 느끼지 못합니다. "
+        "다만 **지상 활주로에 있을 때**는 직접적인 영향을 받으며, 이 시뮬레이터는 지진 규모에 따른 "
+        "진동 에너지를 체감하기 위해 기내 환경으로 시각화한 교육용 모델입니다."
+    )
 
-html = """
+# 배경 색상 테마 설정
+if flight_phase == "순항 중 (주간)":
+    sky_top, sky_bottom = "#4A90E2", "#B3D4FC"
+    cabin_filter = "rgba(0, 0, 0, 0)"
+elif flight_phase == "순항 중 (야간/노을)":
+    sky_top, sky_bottom = "#1B1F3B", "#C06C84"
+    cabin_filter = "rgba(10, 15, 35, 0.35)"
+else:  # 활주로 대기
+    sky_top, sky_bottom = "#7F9BB2", "#DCE3E8"
+    cabin_filter = "rgba(0, 0, 0, 0.05)"
+
+is_ground = "true" if flight_phase == "활주로 대기 (지상)" else "false"
+
+# HTML5 Canvas 시뮬레이션 코드
+html_code = f"""
+<!DOCTYPE html>
+<html>
+<head>
 <style>
-    body {
-        margin: 0;
-        font-family: Arial, sans-serif;
-        color: white;
-        background: #16202e;
-    }
-
-    #viewport {
-        position: relative;
-        height: 360px;
-        overflow: hidden;
-        border-radius: 16px;
-        background: #222b38;
-    }
-
-    #cabin {
-        position: absolute;
-        inset: -35px;
-        background: linear-gradient(
-            110deg, #54606d, #d0d5db, #75818e
-        );
-        display: flex;
-        align-items: center;
-        justify-content: center;
-    }
-
-    #window {
-        width: 225px;
-        height: 300px;
-        border-radius: 105px;
-        border: 22px solid #e5e7eb;
-        box-shadow:
-            0 0 0 7px #7c8591,
-            inset 0 0 15px #475569;
-        overflow: hidden;
-        position: relative;
-        background: linear-gradient(
-            #468ad0, #c6e7ff
-        );
-    }
-
-    #outside {
-        position: absolute;
-        inset: 0;
-        background: linear-gradient(
-            #4c92db 0%,
-            #bce1fc 55%,
-            #eef5fa 75%
-        );
-    }
-
-    .cloud {
-        position: absolute;
-        background: white;
-        border-radius: 50%;
-        opacity: 0.85;
-    }
-
-    #wing {
-        position: absolute;
-        left: 5%;
-        top: 50%;
-        width: 110%;
-        height: 30px;
-        background: linear-gradient(
-            #ffffff, #929fae
-        );
-        clip-path: polygon(
-            0 100%, 95% 0, 100% 35%, 60% 100%
-        );
-    }
-
-    #ground {
-        position: absolute;
-        bottom: 0;
-        width: 100%;
-        height: 40%;
-        background: #555c61;
-        border-top: 6px solid #edf0f3;
-    }
-
-    .controls {
-        display: flex;
-        gap: 10px;
-        padding: 12px;
-        align-items: center;
-    }
-
-    button {
-        cursor: pointer;
-        background: #2563eb;
-        color: white;
-        border: none;
-        padding: 10px 20px;
-        border-radius: 8px;
-        font-size: 14px;
-    }
-
-    #status {
-        padding: 10px;
-        font-size: 14px;
-    }
+  body {{
+    margin: 0;
+    padding: 0;
+    background-color: #111;
+    overflow: hidden;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 540px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }}
+  canvas {{
+    border-radius: 12px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.6);
+    background-color: #1c1f26;
+  }}
 </style>
+</head>
+<body>
 
-<div id="viewport">
-
-    <div id="cabin">
-
-        <div id="window">
-
-            <div id="outside">
-
-                <div class="cloud"
-                    style="width:150px;height:40px;
-                    left:-20px;top:60%;">
-                </div>
-
-                <div class="cloud"
-                    style="width:200px;height:55px;
-                    left:40px;top:75%;">
-                </div>
-
-                GROUND_LAYER
-
-                <div id="wing"></div>
-
-            </div>
-
-        </div>
-
-    </div>
-
-</div>
-
-<div class="controls">
-
-    <button onclick="start()">▶ 재생</button>
-    <button onclick="stop()">■ 정지</button>
-
-    <span id="clock">0.0초</span>
-
-</div>
-
-<div id="status">시뮬레이션 대기 중</div>
+<canvas id="simCanvas" width="960" height="520"></canvas>
 
 <script>
+const canvas = document.getElementById('simCanvas');
+const ctx = canvas.getContext('2d');
 
-    const times = TIME_DATA;
-    const acceleration = ACC_DATA;
-    const sensitivity = SENSITIVITY;
+const magnitude = {magnitude};
+const shakeAmp = {shake_intensity};
+const alarmLevel = {alarm_level};
+const isGround = {is_ground};
+const skyTop = "{sky_top}";
+const skyBottom = "{sky_bottom}";
+const cabinFilter = "{cabin_filter}";
 
-    let frame = null;
-    let startTime = null;
+let t = 0;
+let clouds = [];
+for (let i = 0; i < 8; i++) {{
+  clouds.push({{
+    x: Math.random() * 600,
+    y: 40 + Math.random() * 140,
+    w: 80 + Math.random() * 100,
+    speed: 0.4 + Math.random() * 0.8
+  }});
+}}
 
-    const cabin = document.getElementById("cabin");
+// 산소마스크 상태
+let maskY = -60;
+const targetMaskY = alarmLevel === 3 ? 130 : -60;
 
-    function animate(now) {
+// 컵 물결 상태
+let waterTilt = 0;
 
-        if (startTime === null) {
-            startTime = now;
-        }
+function draw() {{
+  t += 0.08;
 
-        // 실제 모의시간의 3배속 재생
-        const elapsed = (now - startTime) / 1000 * 3;
+  // 흔들림 계산 (저주파 + 고주파 합성)
+  let dx = (Math.sin(t * 7.3) * 0.6 + (Math.random() - 0.5) * 0.8) * shakeAmp;
+  let dy = (Math.cos(t * 6.1) * 0.6 + (Math.random() - 0.5) * 0.8) * shakeAmp;
+  let rot = (Math.sin(t * 4.5) * 0.002 + (Math.random() - 0.5) * 0.002) * shakeAmp;
 
-        const duration = times[times.length - 1];
+  // 산소마스크 자연스럽게 하강
+  maskY += (targetMaskY - maskY) * 0.08;
+  let maskSwing = Math.sin(t * 2.5) * (alarmLevel === 3 ? 0.25 + shakeAmp * 0.01 : 0);
 
-        const index = Math.min(
-            times.length - 1,
-            Math.floor(
-                elapsed / duration * (times.length - 1)
-            )
-        );
+  ctx.save();
+  ctx.fillStyle = "#0f1115";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-        const a = acceleration[index];
+  // 시점 흔들림 적용
+  ctx.translate(canvas.width / 2 + dx, canvas.height / 2 + dy);
+  ctx.rotate(rot);
+  ctx.translate(-canvas.width / 2, -canvas.height / 2);
 
-        // 가속도를 시각적 흔들림으로 변환
-        const shift = Math.max(
-            -28,
-            Math.min(28, a * sensitivity * 10)
-        );
+  // 1. 기내 기본 벽면
+  ctx.fillStyle = "#e2e6eb";
+  ctx.fillRect(-50, -50, canvas.width + 100, canvas.height + 100);
 
-        cabin.style.transform =
-            `translateY(${shift}px)`;
+  // 2. 창문 (왼쪽)
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(140, 120, 220, 280, 70);
+  ctx.clip();
 
-        document.getElementById("clock").innerText =
-            Math.min(elapsed, duration).toFixed(1) + "초";
+  // 하늘 그라데이션
+  let skyGrad = ctx.createLinearGradient(0, 120, 0, 400);
+  skyGrad.addColorStop(0, skyTop);
+  skyGrad.addColorStop(1, skyBottom);
+  ctx.fillStyle = skyGrad;
+  ctx.fillRect(140, 120, 220, 280);
 
-        document.getElementById("status").innerText =
-            "현재 수직 가속도: "
-            + a.toFixed(6) + " m/s²";
+  if (!isGround) {{
+    // 구름 이동
+    ctx.fillStyle = "rgba(255, 255, 255, 0.7)";
+    clouds.forEach(c => {{
+      c.x -= c.speed * (1 + magnitude * 0.1);
+      if (c.x + c.w < 120) c.x = 380;
+      ctx.beginPath();
+      ctx.ellipse(c.x, 120 + c.y, c.w * 0.5, 22, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }});
+  }} else {{
+    // 활주로 지상 배경
+    ctx.fillStyle = "#555";
+    ctx.fillRect(140, 290, 220, 110);
+    ctx.fillStyle = "#ddd";
+    for (let i = 0; i < 6; i++) {{
+      ctx.fillRect(150 + i * 40, 330, 20, 6);
+    }}
+  }}
 
-        if (elapsed < duration) {
-            frame = requestAnimationFrame(animate);
-        } else {
-            stop();
-            document.getElementById("status").innerText =
-                "시뮬레이션 완료";
-        }
-    }
+  // 비행기 날개
+  ctx.fillStyle = "#cfd6df";
+  ctx.beginPath();
+  ctx.moveTo(140, 290);
+  ctx.lineTo(360, 240);
+  ctx.lineTo(360, 265);
+  ctx.lineTo(140, 325);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = "#9aa4b2";
+  ctx.stroke();
 
-    function start() {
+  ctx.restore();
 
-        stop();
-        startTime = null;
-        frame = requestAnimationFrame(animate);
+  // 창문 프레임
+  ctx.lineWidth = 18;
+  ctx.strokeStyle = "#cfd5dc";
+  ctx.beginPath();
+  ctx.roundRect(140, 120, 220, 280, 70);
+  ctx.stroke();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = "#adb5bd";
+  ctx.stroke();
 
-    }
+  // 3. 상단 오버헤드 빈 (짐칸)
+  ctx.fillStyle = "#d5dbe2";
+  ctx.fillRect(-40, -20, canvas.width + 80, 100);
+  ctx.strokeStyle = "#9ba3ae";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(-40, 80);
+  ctx.lineTo(canvas.width + 40, 80);
+  ctx.stroke();
 
-    function stop() {
+  // 좌석 벨트 착용등 패널
+  ctx.fillStyle = "#2b303a";
+  ctx.beginPath();
+  ctx.roundRect(450, 30, 220, 40, 8);
+  ctx.fill();
 
-        if (frame !== null) {
-            cancelAnimationFrame(frame);
-            frame = null;
-        }
+  // 벨트 사인 점등
+  let beltOn = alarmLevel >= 1 && (alarmLevel < 3 || Math.sin(t * 6) > 0);
+  ctx.fillStyle = beltOn ? "#ff4d4f" : "#444";
+  ctx.font = "bold 14px sans-serif";
+  ctx.fillText("FASTEN SEAT BELT", 495, 55);
 
-        cabin.style.transform = "translateY(0px)";
+  // 4. 앞 좌석 등받이 (1인칭 탑승자 시점)
+  ctx.fillStyle = "#2c3e50";
+  ctx.beginPath();
+  ctx.roundRect(430, 210, 420, 340, 45);
+  ctx.fill();
+  ctx.strokeStyle = "#1a252f";
+  ctx.lineWidth = 4;
+  ctx.stroke();
 
-        document.getElementById("status").innerText =
-            "시뮬레이션 정지";
-    }
+  // 머리 받침대 커버
+  ctx.fillStyle = "#f1f3f5";
+  ctx.beginPath();
+  ctx.roundRect(480, 215, 320, 65, 20);
+  ctx.fill();
 
+  // 접이식 테이블 & 물컵 (진동 시각화)
+  ctx.fillStyle = "#dfe4ea";
+  ctx.beginPath();
+  ctx.roundRect(470, 360, 340, 120, 12);
+  ctx.fill();
+  ctx.strokeStyle = "#b0b8c1";
+  ctx.stroke();
+
+  // 테이블 위 물컵
+  let cupX = 640 + (Math.random() - 0.5) * shakeAmp * 0.4;
+  let cupY = 390;
+  waterTilt = Math.sin(t * 5) * Math.min(0.45, shakeAmp * 0.03);
+
+  ctx.save();
+  ctx.translate(cupX, cupY);
+  // 컵 외곽
+  ctx.fillStyle = "rgba(255, 255, 255, 0.4)";
+  ctx.strokeStyle = "#7f8c8d";
+  ctx.lineWidth = 2;
+  ctx.fillRect(-25, -40, 50, 70);
+  ctx.strokeRect(-25, -40, 50, 70);
+
+  // 컵 안의 물
+  ctx.beginPath();
+  ctx.rect(-23, -38, 46, 66);
+  ctx.clip();
+  ctx.save();
+  ctx.rotate(waterTilt);
+  ctx.fillStyle = "rgba(52, 152, 219, 0.85)";
+  ctx.fillRect(-50, -5, 100, 60);
+  ctx.restore();
+  ctx.restore();
+
+  // 5. 산소마스크 (규모 6.5 이상)
+  if (maskY > -50) {{
+    ctx.save();
+    ctx.translate(560, 80);
+    ctx.rotate(maskSwing);
+    // 줄
+    ctx.strokeStyle = "#888";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, maskY);
+    ctx.stroke();
+    // 마스크 본체 (노란색)
+    ctx.fillStyle = "#f1c40f";
+    ctx.beginPath();
+    ctx.arc(0, maskY + 18, 22, 0, Math.PI, true);
+    ctx.lineTo(18, maskY + 32);
+    ctx.lineTo(-18, maskY + 32);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#d4ac0d";
+    ctx.stroke();
+    ctx.restore();
+  }}
+
+  // 6. 야간/노을 필터
+  ctx.fillStyle = cabinFilter;
+  ctx.fillRect(-50, -50, canvas.width + 100, canvas.height + 100);
+
+  // 7. 비상시 조명 깜빡임
+  if (alarmLevel === 3 && Math.random() < 0.15) {{
+    ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
+    ctx.fillRect(-50, -50, canvas.width + 100, canvas.height + 100);
+  }} else if (alarmLevel === 3) {{
+    ctx.fillStyle = "rgba(255, 50, 50, 0.12)";
+    ctx.fillRect(-50, -50, canvas.width + 100, canvas.height + 100);
+  }}
+
+  ctx.restore();
+
+  // 좌측 상단 HUD
+  ctx.fillStyle = "rgba(0, 0, 0, 0.65)";
+  ctx.beginPath();
+  ctx.roundRect(20, 20, 210, 65, 10);
+  ctx.fill();
+  ctx.fillStyle = "#fff";
+  ctx.font = "bold 20px sans-serif";
+  ctx.fillText(`M ${{magnitude.toFixed(1)}}`, 35, 50);
+  ctx.font = "13px sans-serif";
+  ctx.fillStyle = "#ccc";
+  ctx.fillText(`진동 진폭: ${{shakeAmp.toFixed(1)}} px`, 35, 72);
+
+  requestAnimationFrame(draw);
+}}
+
+draw();
 </script>
+</body>
+</html>
 """
 
-html = html.replace(
-    "TIME_DATA",
-    json.dumps(result["time"].tolist())
-)
-
-html = html.replace(
-    "ACC_DATA",
-    json.dumps(result["acceleration"].tolist())
-)
-
-html = html.replace(
-    "SENSITIVITY",
-    str(sensitivity)
-)
-
-html = html.replace(
-    "GROUND_LAYER",
-    '<div id="ground"></div>' if altitude == 0 else ""
-)
-
-components.html(html, height=470)
-
-st.caption(
-    "3배속 재생이며, 화면의 이동량은 가속도를 확대하여 "
-    "시각화한 값입니다. 실제 항공기 변위를 의미하지 않습니다."
-)
-
-st.divider()
-
-
-# 분석 결과
-st.subheader("지상과 항공기의 진동 비교")
-
-c1, c2, c3 = st.columns(3)
-
-c1.metric(
-    "지상 최대 가속도",
-    f"{result['ground_peak']:.6f} m/s²"
-)
-
-c2.metric(
-    "현재 위치 최대 가속도",
-    f"{peak:.6f} m/s²"
-)
-
-c3.metric(
-    "대기 압력 변화 추정",
-    f"{result['pressure']:.6f} Pa"
-)
-
-
-# 가속도 비교 그래프
-fig = go.Figure()
-
-fig.add_trace(go.Scatter(
-    x=result["time"],
-    y=result["ground_acceleration"],
-    name="지면",
-    line=dict(color="#e67e22")
-))
-
-fig.add_trace(go.Scatter(
-    x=result["time"],
-    y=result["acceleration"],
-    name="현재 항공기 상태",
-    line=dict(color="#3498db")
-))
-
-fig.update_layout(
-    title="시간에 따른 수직 가속도 비교",
-    xaxis_title="시간 (초)",
-    yaxis_title="가속도 (m/s²)",
-    template="plotly_white",
-    height=400
-)
-
-st.plotly_chart(fig, use_container_width=True)
-
-
-with st.expander("적용된 물리적 원리 및 모델의 한계"):
-
-    st.markdown("### 항공기의 수직 가속도")
-
-    st.latex(
-        r"a=\frac{\rho VS C_{L_\alpha}w}{2m}"
-    )
-
-    st.markdown(
-        "대기 압력파에 의한 공기의 수직 운동이 "
-        "항공기의 양력 변화에 미치는 영향을 계산합니다."
-    )
-
-    st.markdown(
-        "- 지반 진동은 가정한 기준값을 이용하여 추정합니다.\n"
-        "- 대기 압력파는 수직 평면파로 단순화합니다.\n"
-        "- 항공기의 질량과 날개 면적은 가정한 값입니다.\n"
-        "- 지상 항공기는 지면 운동을 그대로 따른다고 가정합니다.\n"
-        "- 실제 기체 구조, 기상, 자동조종장치 등은 고려하지 않습니다."
-    )
-
-    st.warning(
-        "본 프로그램은 교육용 모의실험입니다. "
-        "실제 항공기 진동이나 탑승자의 체감 여부를 "
-        "확정적으로 예측할 수 없습니다."
-    )
-
+# Streamlit에 HTML5 Canvas 렌더링
+components.html(html_code, height=540)
