@@ -1,90 +1,91 @@
+import json
+import numpy as np
 import streamlit as st
 import streamlit.components.v1 as components
 
-st.set_page_config(
-    page_title="지진 규모별 비행기 탑승자 시점 시뮬레이터",
-    page_icon="✈️",
-    layout="wide"
-)
+st.set_page_config(page_title="지진과 비행", page_icon="✈️", layout="wide")
+st.title("✈️ 비행 중 지진 체감 시뮬레이터")
+st.caption("이동하는 항공기에 도달하는 대기 압력파와 수직 가속도를 비교하는 교육용 모델입니다.")
 
-st.title("✈️ 지진 규모에 따른 비행기 탑승자 시점 시뮬레이터")
-st.caption(
-    "실제 기내의 기본 엔진·공력 진동 위에 지진 규모(Magnitude)에 비례하는 진동 에너지가 더해질 때, "
-    "탑승자 시점에서 느껴지는 **흔들림·G-force·날개 휨·비상 상황**을 체감할 수 있는 시뮬레이션입니다."
-)
+with st.sidebar:
+    st.header("비행 및 지진 조건")
+    flight_phase = st.selectbox("비행 단계 / 조명", ["순항 중 (주간)", "순항 중 (노을/야간)", "활주로 이동 (지상)"])
+    ground = flight_phase == "활주로 이동 (지상)"
+    magnitude = st.slider("지진 규모 Mw (0 = 지진 없음)", 0.0, 9.0, 5.0, 0.1)
+    depth = st.slider("진원 깊이 (km)", 5, 100, 10)
+    offset = st.slider("항로와 진앙의 최소 수평 거리 (km)", 0, 100, 5)
+    approach = st.slider("발생 순간 최접근 지점까지 남은 거리 (km)", -30, 40, 10, help="양수: 접근 중, 음수: 이미 통과")
+    altitude = 0 if ground else st.slider("고도 (m)", 1000, 12000, 10000, 500)
+    speed = st.slider("이동 속력 (km/h)", 0 if ground else 400, 80 if ground else 1000, 25 if ground else 850, 5 if ground else 10)
+    freq = st.slider("지표 진동 주파수 (Hz)", 0.5, 3.0, 1.0, 0.1)
+    seat = st.radio("좌석 위치 (기본 진동 가정)", ["날개 근처", "기내 앞쪽"])
+    baseline_on = st.checkbox("평상시 기내 진동 포함", True)
+    zoom = st.select_slider("지진 흔들림 시각 확대", options=[1,5,10,20,50,100,200,500], value=20)
+    rate = st.select_slider("재생 속도", options=[1,2,3,5], value=1)
+    with st.expander("모델 가정 조절"):
+        ref = st.number_input("Mw 5, 거리 20km 기준 지반 속도 (m/s)", 0.0001, 0.05, 0.005, 0.001, format="%.4f")
+        duration = st.slider("파동 지속 시간 (초)", 5, 25, 12)
+        mass = st.number_input("항공기 질량 (kg)", 30000, 200000, 65000, 5000)
+        area = st.number_input("날개 면적 (m²)", 50, 400, 125, 5)
+        slope = st.slider("양력계수 기울기 (rad⁻¹)", 3., 7., 5., 0.1)
 
-# 사이드바 설정
-st.sidebar.header("🎛️ 시뮬레이션 제어판")
-magnitude = st.sidebar.slider(
-    "지진 규모 (Magnitude)",
-    min_value=0.0,
-    max_value=9.0,
-    value=0.0,
-    step=0.1,
-    help="0.0은 기본 엔진 진동만 있는 평온한 상태입니다."
-)
+V = speed / 3.6
+rho0 = 1.225
+rho = rho0 * np.exp(-altitude / 8500)
+delay = altitude / 343
+initial_r = np.sqrt(approach**2 + offset**2 + depth**2)
+time = np.arange(0, max(45, initial_r/3.5 + delay + duration + 25), 0.025)
+x = -approach + V*time/1000
+distance = np.hypot(x, offset)
+radius = np.hypot(distance, depth)
+arrival_ground = radius/3.5
+amp = np.zeros_like(time) if magnitude == 0 else ref*10**(0.75*(magnitude-5))*20/radius
 
-flight_phase = st.sidebar.selectbox(
-    "비행 단계 / 조명 테마",
-    ["순항 중 (주간)", "순항 중 (노을/야간)", "활주로 대기 (지상)"]
-)
+def pulse(tau):
+    z = np.clip(tau, 0, duration)
+    mask = (tau >= 0) & (tau <= duration)
+    env = np.sin(np.pi*z/duration)**2
+    denv = (np.pi/duration)*np.sin(2*np.pi*z/duration)
+    w = 2*np.pi*freq
+    return (np.where(mask, env*np.sin(w*z), 0),
+            np.where(mask, denv*np.sin(w*z)+w*env*np.cos(w*z), 0))
 
-seat_position = st.sidebar.radio(
-    "좌석 위치 (기본 진동 차이)",
-    ["날개 근처 (진동 강함)", "기내 앞쪽 (진동 약함)"]
-)
-
-# 규모별 물리 파라미터 계산
-if magnitude < 1.5:
-    status = "🟢 평온함 (기본 기내 진동)"
-    desc = "지진 영향은 없으며, 엔진 회전과 공기 저항에 의한 미세한 잔진동만 느껴집니다."
-    quake_amp = magnitude * 0.25
-    alarm_level = 0
-    g_base = 0.02 if flight_phase != "활주로 대기 (지상)" else 0.01
-elif magnitude < 4.0:
-    status = "🟡 약한 흔들림 (가벼운 난기류)"
-    desc = "좌석에 미세한 울림이 더해지고 물컵의 물결이 눈에 띄게 흔들립니다. 벨트 사인이 켜집니다."
-    quake_amp = 0.5 + (magnitude - 1.5) * 1.4
-    alarm_level = 1
-    g_base = 0.08 + (magnitude - 1.5) * 0.05
-elif magnitude < 6.5:
-    status = "🟠 강한 흔들림 (심한 난기류)"
-    desc = "기체가 크게 덜컹거리고 날개가 위아래로 휘어집니다. 오버헤드 빈과 테이블이 떨립니다."
-    quake_amp = 4.0 + (magnitude - 4.0) * 3.8
-    alarm_level = 2
-    g_base = 0.25 + (magnitude - 4.0) * 0.14
-else:
-    status = "🔴 극심한 진동 (비상 상황)"
-    desc = "조명이 깜빡이고 산소마스크가 낙하합니다. 강한 충격과 진동으로 정상적인 자세 유지가 어렵습니다."
-    quake_amp = 13.5 + (magnitude - 6.5) * 7.0
-    alarm_level = 3
-    g_base = 0.65 + (magnitude - 6.5) * 0.35
-
-# 기본 진동 (지상 vs 순항, 좌석 위치 반영)
-if flight_phase == "활주로 대기 (지상)":
-    base_vib = 0.35 if "날개" in seat_position else 0.2
-    is_ground = "true"
+_, dground = pulse(time-arrival_ground)
+ground_a = amp*dground
+air_wave, _ = pulse(time-arrival_ground-delay)
+# 수직 평면파에서 음향 에너지 흐름 보존, 흡수/굴절 생략
+air_v = amp*air_wave*np.sqrt(rho0/rho)
+# 준정상 돌풍-양력 모델
+air_a = 0.5*rho*V*area*slope*air_v/mass
+quake = ground_a if ground else air_a
+base_level = (0.025 if seat == "날개 근처" else 0.015) if baseline_on else 0
+base = base_level*(0.65*np.sin(2*np.pi*2.2*time)+0.35*np.sin(2*np.pi*3.7*time+0.7))
+peak = float(np.max(np.abs(quake)))
+ground_peak = float(np.max(np.abs(ground_a)))
+active = time-arrival_ground-(0 if ground else delay) >= 0
+arrival = float(time[np.argmax(active)]) if np.any(active) and magnitude > 0 else None
+cols = st.columns(4)
+cols[0].metric("이동 속력", f"{speed} km/h")
+cols[1].metric("고도", f"{altitude:,} m")
+cols[2].metric("최대 추가 가속도", f"{peak:.6f} m/s²")
+cols[3].metric("파동 도달 시간", f"{arrival:.1f}초" if arrival is not None else "없음")
+if magnitude >= 7:
+    st.warning("큰 규모에서는 이 단순 진폭 모델의 불확실성이 큽니다. 실제 비행 안전이나 체감을 판정하지 않습니다.")
+if ground:
     sky_top, sky_mid, sky_bot = "#6c8299", "#b7c9d9", "#dce5ec"
-    mood_color = "rgba(220, 235, 255, 0.15)"
-    cabin_dark = 0.05
-elif flight_phase == "순항 중 (노을/야간)":
-    base_vib = 0.9 if "날개" in seat_position else 0.55
-    is_ground = "false"
+    mood_color, cabin_dark = "rgba(220,235,255,0.15)", 0.05
+elif "노을" in flight_phase:
     sky_top, sky_mid, sky_bot = "#0f172a", "#4c1d4b", "#f97316"
-    mood_color = "rgba(139, 92, 246, 0.32)"
-    cabin_dark = 0.32
+    mood_color, cabin_dark = "rgba(139,92,246,0.32)", 0.32
 else:
-    base_vib = 0.9 if "날개" in seat_position else 0.55
-    is_ground = "false"
     sky_top, sky_mid, sky_bot = "#1d4ed8", "#60a5fa", "#dbeafe"
-    mood_color = "rgba(186, 230, 253, 0.22)"
-    cabin_dark = 0.0
+    mood_color, cabin_dark = "rgba(186,230,253,0.22)", 0.0
 
-st.sidebar.markdown("---")
-st.sidebar.subheader(status)
-st.sidebar.info(desc)
-st.sidebar.metric("기본 엔진/공력 진동", f"{base_vib:.2f} px")
-st.sidebar.metric("추가 지진 진동", f"{quake_amp:.2f} px")
+is_ground = "true" if ground else "false"
+base_vib = base_level*25
+payload = json.dumps(dict(a=quake.tolist(), base=base.tolist(), distance=distance.tolist(),
+    dt=0.025, duration=float(time[-1]), arrival=arrival, speed=speed, zoom=zoom,
+    rate=rate, peak=peak), allow_nan=False)
 
 html_code = f"""
 <!DOCTYPE html>
@@ -147,6 +148,12 @@ html_code = f"""
 <body>
 <div class="wrapper">
   <button id="audioToggle" class="audio-btn">🔇 사운드 켜기</button>
+  <div style="position:absolute;bottom:12px;left:15px;right:15px;z-index:10;display:flex;gap:8px;align-items:center;flex-wrap:wrap;color:white;font-size:13px">
+  <button id="play" style="padding:8px;cursor:pointer">▶ 재생</button>
+  <button id="reset" style="padding:8px;cursor:pointer">↺ 처음</button>
+  <button id="skip" style="padding:8px;cursor:pointer">파동 도달 직전</button>
+  <span id="clock" style="background:#0f172ad9;padding:8px;border-radius:8px">0.0초</span>
+  </div>
   <canvas id="simCanvas" width="1040" height="580"></canvas>
 </div>
 
@@ -156,9 +163,7 @@ const ctx = canvas.getContext('2d');
 
 const magnitude = {magnitude};
 const baseVib = {base_vib};
-const quakeAmp = {quake_amp};
-const alarmLevel = {alarm_level};
-const gBase = {g_base};
+const model = {payload};
 const isGround = {is_ground};
 const skyTop = "{sky_top}";
 const skyMid = "{sky_mid}";
@@ -171,7 +176,7 @@ let audioCtx = null;
 let engineGain = null;
 let engineOsc = null;
 let audioOn = false;
-let lastBeep = 0;
+
 
 function initAudio() {{
   if (!audioCtx) {{
@@ -195,19 +200,6 @@ function initAudio() {{
   }}
 }}
 
-function playBeep(freq = 880, dur = 0.12, vol = 0.06) {{
-  if (!audioOn || !audioCtx) return;
-  const osc = audioCtx.createOscillator();
-  const g = audioCtx.createGain();
-  osc.type = 'sine';
-  osc.frequency.value = freq;
-  g.gain.value = vol;
-  osc.connect(g);
-  g.connect(audioCtx.destination);
-  osc.start();
-  osc.stop(audioCtx.currentTime + dur);
-}}
-
 document.getElementById('audioToggle').addEventListener('click', (e) => {{
   initAudio();
   if (audioCtx.state === 'suspended') audioCtx.resume();
@@ -215,7 +207,7 @@ document.getElementById('audioToggle').addEventListener('click', (e) => {{
   e.target.textContent = audioOn ? '🔊 사운드 끄기' : '🔇 사운드 켜기';
   e.target.classList.toggle('active', audioOn);
   if (engineGain) {{
-    engineGain.gain.setTargetAtTime(audioOn ? (0.04 + Math.min(0.18, quakeAmp * 0.008)) : 0.0, audioCtx.currentTime, 0.1);
+    engineGain.gain.setTargetAtTime(audioOn ? 0.035 : 0.0, audioCtx.currentTime, 0.1);
   }}
 }});
 
@@ -236,45 +228,41 @@ for (let i = 0; i < 10; i++) {{
 const waveLen = 140;
 const waveBuf = new Array(waveLen).fill(0);
 
-// 상태 변수
-let t = 0;
-let maskY = -90;
-const targetMaskY = alarmLevel === 3 ? 135 : -90;
-
-function draw() {{
-  t += 0.075;
-
-  // 1) 기본 엔진/공력 진동 (고주파 잔떨림)
-  const baseDx = (Math.sin(t * 27.0) * 0.45 + (Math.random() - 0.5) * 0.55) * baseVib;
-  const baseDy = (Math.cos(t * 31.0) * 0.45 + (Math.random() - 0.5) * 0.55) * baseVib;
-
-  // 2) 지진 / 난기류 진동 (저주파 롤링 + 고주파 충격 합성)
-  const burst = (alarmLevel >= 2 && Math.sin(t * 1.4) > 0.75) ? 1.5 : 1.0;
-  const quakeDx = (Math.sin(t * 6.8) * 0.65 + (Math.random() - 0.5) * 0.9) * quakeAmp * burst;
-  const quakeDy = (Math.cos(t * 5.7) * 0.7 + (Math.random() - 0.5) * 0.9) * quakeAmp * burst;
-
-  const dx = baseDx + quakeDx;
-  const dy = baseDy + quakeDy;
-  const rot = ((Math.sin(t * 4.2) * 0.0018 + (Math.random() - 0.5) * 0.0016) * quakeAmp) + (Math.sin(t * 18) * 0.0002 * baseVib);
-
-  // 현재 순간 G-force 근사
-  const curG = Math.abs(gBase + (Math.abs(quakeDy) * 0.04) + (Math.abs(baseDy) * 0.01));
-
-  // 파형 데이터 업데이트
-  const rawSignal = (dy / 22.0);
-  waveBuf.shift();
-  waveBuf.push(Math.max(-1, Math.min(1, rawSignal)));
-
-  // 비상 경보음
-  if (audioOn && alarmLevel === 3 && t - lastBeep > 3.8) {{
-    playBeep(920, 0.14, 0.07);
-    lastBeep = t;
+let t = 0, running = false, lastFrame = null;
+const play = document.getElementById('play');
+const clock = document.getElementById('clock');
+play.onclick = () => {{
+  if (t >= model.duration) t = 0;
+  running = !running;
+  play.textContent = running ? 'Ⅱ 일시정지' : '▶ 재생';
+}};
+document.getElementById('reset').onclick = () => {{
+  t=0; running=false; play.textContent='▶ 재생'; waveBuf.fill(0);
+}};
+const skip = document.getElementById('skip');
+skip.disabled = model.arrival === null;
+skip.onclick = () => {{
+  if (model.arrival !== null) t=Math.max(0,model.arrival-1);
+  waveBuf.fill(0); running=true; play.textContent='Ⅱ 일시정지';
+}};
+function sample(arr, sec) {{
+  const n=Math.max(0,Math.min(arr.length-1,sec/model.dt));
+  const i=Math.floor(n), j=Math.min(i+1,arr.length-1);
+  return arr[i]+(arr[j]-arr[i])*(n-i);
+}}
+function draw(now=0) {{
+  const dt=lastFrame===null?0:Math.min(0.05,(now-lastFrame)/1000);
+  lastFrame=now;
+  if(running) {{
+    t=Math.min(model.duration,t+dt*model.rate);
+    if(t>=model.duration) {{running=false; play.textContent='▶ 재생';}}
   }}
-
-  // 산소마스크 낙하 보간
-  maskY += (targetMaskY - maskY) * 0.07;
-  const maskSwing = Math.sin(t * 2.7) * (alarmLevel === 3 ? 0.22 + Math.min(0.3, quakeAmp * 0.01) : 0);
-
+  const a=sample(model.a,t), ba=sample(model.base,t);
+  const dy=Math.max(-28,Math.min(28,ba*25+a*25*model.zoom));
+  const dx=0, rot=0;
+  const curG=1+(a+ba)/9.81;
+  if(running) {{waveBuf.shift();waveBuf.push(model.peak>0?a/model.peak:0);}}
+  clock.textContent = t.toFixed(1)+'초 · 진앙 수평 거리 '+sample(model.distance,t).toFixed(2)+' km';
   // 배경 클리어
   ctx.fillStyle = "#080b10";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -327,16 +315,15 @@ function draw() {{
   ctx.fillRect(winX, winY, winW, winH);
 
   // 창밖 원근 흔들림 + 날개 휘어짐(Wing Flex)
-  const wingFlex = Math.sin(t * 5.2) * (baseVib * 1.4 + quakeAmp * 2.2);
+  const wingFlex = Math.sin(t * 5.2) * baseVib * 0.4;
 
   if (!isGround) {{
     // 구름층
     clouds.forEach(c => {{
-      c.x -= c.speed * (1.2 + magnitude * 0.12);
-      if (c.x + c.w < -40) c.x = winW + 60;
+      const cloudX = ((c.x-t*(model.speed/3.6)*c.speed*0.035)%(winW+220)+(winW+220))%(winW+220)-100;
       ctx.fillStyle = `rgba(255, 255, 255, ${{c.alpha}})`;
       ctx.beginPath();
-      ctx.ellipse(winX + c.x, winY + c.y + wingFlex * 0.15, c.w * 0.5, c.h * 0.5, 0, 0, Math.PI * 2);
+      ctx.ellipse(winX + cloudX, winY + c.y + wingFlex * 0.15, c.w * 0.5, c.h * 0.5, 0, 0, Math.PI * 2);
       ctx.fill();
     }});
   }} else {{
@@ -345,7 +332,7 @@ function draw() {{
     ctx.fillRect(winX, winY + 210, winW, 110);
     ctx.fillStyle = "#e2e8f0";
     for (let i = 0; i < 6; i++) {{
-      ctx.fillRect(winX + 10 + i * 44, winY + 252, 24, 5);
+      ctx.fillRect(winX+i*44-(t*model.speed/3.6*0.7)%44,winY+252,24,5);
     }}
   }}
 
@@ -367,7 +354,7 @@ function draw() {{
 
   // 날개 끝 경고등 (점멸)
   if (Math.sin(t * 3.5) > 0.65) {{
-    ctx.fillStyle = alarmLevel >= 2 ? "#ef4444" : "#22c55e";
+    ctx.fillStyle = "#22c55e";
     ctx.beginPath();
     ctx.arc(winX + winW - 8, winY + 177 + wingFlex, 4, 0, Math.PI * 2);
     ctx.fill();
@@ -400,7 +387,7 @@ function draw() {{
   ctx.fillRect(winX + winW / 2 - 22, winY + 4, 44, 5);
 
   // ================= 천장 무드등 & 오버헤드 빈 =================
-  const binJitter = alarmLevel >= 2 ? (Math.random() - 0.5) * quakeAmp * 0.25 : 0;
+  const binJitter = 0;
   ctx.save();
   ctx.translate(0, binJitter);
 
@@ -410,7 +397,7 @@ function draw() {{
   ctx.fillRect(-60, 74, canvas.width + 120, 14);
 
   // LED 무드등 스트립
-  ctx.fillStyle = alarmLevel === 3 ? "rgba(239, 68, 68, 0.75)" : moodColor;
+  ctx.fillStyle = moodColor;
   ctx.fillRect(-40, 62, canvas.width + 80, 12);
 
   // 오버헤드 빈 도어 이음새 & 손잡이
@@ -436,7 +423,7 @@ function draw() {{
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  const beltOn = alarmLevel >= 1 && (alarmLevel < 3 || Math.sin(t * 7) > -0.2);
+  const beltOn = true;
   ctx.fillStyle = beltOn ? "#fb7185" : "#475569";
   ctx.font = "bold 14px sans-serif";
   ctx.fillText("FASTEN SEAT BELT", 495, 122);
@@ -498,12 +485,12 @@ function draw() {{
   ctx.fillText("SAFETY CARD", tblX + 58, tblY + 156);
 
   // ================= 테이블 위 물컵 (핵심 진동 체감 오브젝트) =================
-  const cupJump = alarmLevel >= 2 ? Math.max(0, Math.sin(t * 9.5)) * (quakeAmp * 0.45) : 0;
-  const cupSlide = (Math.random() - 0.5) * (quakeAmp * 0.45);
+  const cupJump = 0;
+  const cupSlide = 0;
   const cupX = tblX + tblW * 0.5 + cupSlide;
   const cupY = tblY + 72 - cupJump;
-  const waterTilt = Math.sin(t * 5.6) * Math.min(0.65, (baseVib * 0.6 + quakeAmp) * 0.032);
-  const ripple = Math.sin(t * 14) * (baseVib * 1.2 + quakeAmp * 0.6);
+  const waterTilt = 0;
+  const ripple = Math.max(-3,Math.min(3,(a+ba)*10));
 
   ctx.save();
   ctx.translate(cupX, cupY);
@@ -549,46 +536,10 @@ function draw() {{
 
   ctx.restore();
 
-  // ================= 산소마스크 (규모 6.5 이상) =================
-  if (maskY > -80) {{
-    [545, 675].forEach((mx, idx) => {{
-      ctx.save();
-      ctx.translate(mx, 88);
-      ctx.rotate(maskSwing * (idx === 0 ? 1 : -0.85));
-      ctx.strokeStyle = "#cbd5e1";
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(0, maskY);
-      ctx.stroke();
-
-      ctx.fillStyle = "#facc15";
-      ctx.beginPath();
-      ctx.arc(0, maskY + 18, 22, 0, Math.PI, true);
-      ctx.lineTo(18, maskY + 34);
-      ctx.lineTo(-18, maskY + 34);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = "#ca8a04";
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.restore();
-    }});
-  }}
-
   // ================= 야간 / 비상 조명 오버레이 =================
   if (cabinDark > 0) {{
     ctx.fillStyle = `rgba(10, 15, 30, ${{cabinDark}})`;
     ctx.fillRect(-80, -80, canvas.width + 160, canvas.height + 160);
-  }}
-  if (alarmLevel === 3) {{
-    if (Math.random() < 0.14) {{
-      ctx.fillStyle = "rgba(0, 0, 0, 0.58)";
-      ctx.fillRect(-80, -80, canvas.width + 160, canvas.height + 160);
-    }} else {{
-      ctx.fillStyle = "rgba(239, 68, 68, 0.14)";
-      ctx.fillRect(-80, -80, canvas.width + 160, canvas.height + 160);
-    }}
   }}
 
   ctx.restore();
@@ -603,23 +554,23 @@ function draw() {{
   ctx.fill();
   ctx.stroke();
 
-  ctx.fillStyle = alarmLevel === 3 ? "#f87171" : (alarmLevel === 2 ? "#fb923c" : (alarmLevel === 1 ? "#facc15" : "#4ade80"));
+  ctx.fillStyle = "#4ade80";
   ctx.font = "bold 22px sans-serif";
   ctx.fillText(`M ${{magnitude.toFixed(1)}}`, 34, 48);
 
   ctx.fillStyle = "#e2e8f0";
   ctx.font = "bold 13px sans-serif";
-  ctx.fillText(`G-FORCE: ${{curG.toFixed(2)}} G`, 34, 72);
+  ctx.fillText(`하중계수: ${{curG.toFixed(4)}} g`, 34, 72);
 
   ctx.fillStyle = "#94a3b8";
   ctx.font = "11px sans-serif";
-  ctx.fillText(`BASE ${{baseVib.toFixed(2)}} + QUAKE ${{quakeAmp.toFixed(2)}} px`, 34, 92);
+  ctx.fillText(`추가 가속도 ${{a.toFixed(5)}} m/s²`, 34, 92);
 
   // 실시간 진동 파형 그래프
   ctx.strokeStyle = "#38bdf8";
   ctx.lineWidth = 2;
   ctx.beginPath();
-  const gx = 152, gy = 60, gw = 140, gh = 34;
+  const gx = 190, gy = 45, gw = 100, gh = 24;
   for (let i = 0; i < waveLen; i++) {{
     const px = gx + (i / (waveLen - 1)) * gw;
     const py = gy - waveBuf[i] * gh;
@@ -639,3 +590,29 @@ draw();
 """
 
 components.html(html_code, height=610)
+
+
+st.caption(f"실제 시간의 {rate}배속, 지진 성분의 시각 확대 ×{zoom}. 화면 이동은 가속도의 시각화이며 실제 변위가 아닙니다.")
+a,b,c=st.columns(3)
+a.metric("지표면 최대 가속도", f"{ground_peak:.6f} m/s²")
+b.metric("평상시 가상 진동 최대", f"{np.max(np.abs(base)):.6f} m/s²")
+c.metric("공중 / 지상 최대 가속도 비율", f"{peak/ground_peak*100:.4f}%" if ground_peak>0 and not ground else "해당 없음")
+st.subheader("시간별 수직 가속도")
+stride=max(1,len(time)//1000)
+st.line_chart({"시간 (초)":time[::stride], "지표면":ground_a[::stride], "항공기 지진 성분":quake[::stride]}, x="시간 (초)", y=["지표면","항공기 지진 성분"])
+st.line_chart({"시간 (초)":time[::stride], "항공기 지진 성분":quake[::stride], "평상시 가상 진동":base[::stride]}, x="시간 (초)", y=["항공기 지진 성분","평상시 가상 진동"])
+st.caption("두 번째 그래프는 미세한 지진 성분과 평상시 진동의 상대적인 크기 비교입니다. 평상시 진동도 교육용 가정이며 인간의 체감 기준이 아닙니다.")
+st.download_button("모의실험 데이터 CSV", data="time_s,distance_km,ground_accel_ms2,aircraft_quake_accel_ms2,baseline_accel_ms2\n"+"\n".join(f"{t:.3f},{r:.5f},{g:.9g},{a:.9g},{b:.9g}" for t,r,g,a,b in zip(time,distance,ground_a,quake,base)), file_name="flight_simulation.csv", mime="text/csv")
+
+with st.expander("물리 원리와 모델의 한계"):
+    st.markdown("**이동 위치:** 직선 항로에서 무풍·일정 속력을 가정합니다.")
+    st.latex(r"x(t)=x_0+Vt,\quad R(t)=\sqrt{x(t)^2+b^2+d^2}")
+    st.markdown("**지표 운동:** 기준 진동 속도와 지진 에너지의 제곱근 비율, 1/r 기하학적 확산을 가정합니다. 실제 지반운동 예측식이 아닙니다.")
+    st.latex(r"v_0=v_{ref}10^{0.75(M-5)}\frac{20\,km}{R}")
+    st.markdown("**대기:** 항공기 아래 지표에서 수직 평면 압력파가 전파된다고 가정합니다. 대기 흡수와 굴절·바람·지형 효과는 생략합니다.")
+    st.latex(r"t_{air}=R/c_s+h/c_{air},\quad p'=\rho c_{air}w")
+    st.markdown("**항공기:** 준정상 돌풍-양력 모델입니다. 자동조종·구조 공진·좌석 응답은 생략합니다.")
+    st.latex(r"\Delta a_z=\frac{\rho VS C_{L_\alpha}w}{2m}")
+    st.info("지진에 따른 산소마스크 낙하, 비상 경보, 날개 변형, 사람의 체감 여부를 판정하지 않습니다. 정상 상황의 기내 진동 또한 실측값이 아닌 시각화용 예시입니다.")
+    st.markdown("[USGS 지진 규모와 진도](https://www.usgs.gov/programs/earthquake-hazards/earthquake-magnitude-energy-release-and-shaking-intensity) · [대기 압력파 관측 연구](https://doi.org/10.1029/2022GL098844) · [NACA 돌풍 하중 이론](https://ntrs.nasa.gov/citations/19930081194)")
+
